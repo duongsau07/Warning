@@ -1,3 +1,8 @@
+databases:
+  - name: dalat-wildfire-db
+    plan: free
+    region: singapore
+
 services:
   - type: web
     name: dalat-wildfire-warning
@@ -9,18 +14,20 @@ services:
       - key: WILDFIRE_DATA_MODE
         value: gee
       - key: DATABASE_URL
-        sync: false
+        fromDatabase:
+          name: dalat-wildfire-db
+          property: connectionString
       - key: GEE_PROJECT_ID
-        sync: false
+        value: warning-519209
       - key: GEE_SERVICE_ACCOUNT_EMAIL
-        sync: false
+        value: wildfire-bot@warning-519209.iam.gserviceaccount.com
       - key: GEE_SERVICE_ACCOUNT_JSON
         sync: false
-      - key: NASA_FIRMS_MAP_KEY
-        sync: false
-      - key: TELEGRAM_BOT_TOKEN
-        sync: false
-      - key: TELEGRAM_CHAT_ID
-        sync: false
       - key: PUBLIC_APP_URL
-        sync: false
+        value: https://dalat-wildfire-warning.onrender.com
+      - key: NASA_FIRMS_MAP_KEY
+        value: ""
+      - key: TELEGRAM_BOT_TOKEN
+        value: ""
+      - key: TELEGRAM_CHAT_ID
+        value: ""
