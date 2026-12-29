@@ -1,0 +1,12 @@
+services:
+  wildfire-web:
+    build: .
+    container_name: dalat-wildfire-warning
+    ports:
+      - "8080:8080"
+    env_file:
+      - .env
+    volumes:
+      - ./data:/app/data
+      - ./service-account-key.json:/app/service-account-key.json:ro
+    restart: unless-stopped

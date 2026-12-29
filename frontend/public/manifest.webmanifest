@@ -1,0 +1,19 @@
+{
+  "name": "Cảnh báo Cháy rừng Đà Lạt",
+  "short_name": "Cháy rừng ĐL",
+  "description": "Ứng dụng cảnh báo sớm nguy cơ cháy rừng lưới 500 m TP. Đà Lạt, Lâm Đồng (Google Earth Engine).",
+  "start_url": "/",
+  "display": "standalone",
+  "orientation": "portrait-primary",
+  "background_color": "#0f172a",
+  "theme_color": "#0f172a",
+  "lang": "vi",
+  "icons": [
+    {
+      "src": "/icons/app-icon.svg",
+      "sizes": "any",
+      "type": "image/svg+xml",
+      "purpose": "any maskable"
+    }
+  ]
+}

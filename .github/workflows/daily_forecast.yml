@@ -1,0 +1,64 @@
+name: Dự báo cháy rừng Đà Lạt hằng ngày
+
+on:
+  schedule:
+    # Chạy 06:30 UTC = 13:30 giờ Việt Nam (ngay sau mốc khí tượng 13h ICT)
+    - cron: '30 6 * * *'
+  workflow_dispatch:
+    inputs:
+      mode:
+        description: 'Chế độ dữ liệu (auto | gee | demo)'
+        required: false
+        default: 'auto'
+      send_alerts:
+        description: 'Gửi thật qua Telegram/Email nếu có vùng >= Cấp IV'
+        required: false
+        default: 'false'
+
+jobs:
+  daily-forecast:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Thiết lập Python 3.12
+        uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+
+      - name: Cài đặt thư viện backend
+        run: |
+          python -m pip install --upgrade pip
+          pip install -r backend/requirements.txt
+          pip install -e backend
+
+      - name: Chạy dự báo 1–3 ngày & gửi cảnh báo
+        env:
+          WILDFIRE_DATA_MODE: ${{ github.event.inputs.mode || 'auto' }}
+          GEE_PROJECT_ID: ${{ secrets.GEE_PROJECT_ID }}
+          GEE_SERVICE_ACCOUNT_EMAIL: ${{ secrets.GEE_SERVICE_ACCOUNT_EMAIL }}
+          GEE_SERVICE_ACCOUNT_JSON: ${{ secrets.GEE_SERVICE_ACCOUNT_JSON }}
+          TELEGRAM_BOT_TOKEN: ${{ secrets.TELEGRAM_BOT_TOKEN }}
+          TELEGRAM_CHAT_ID: ${{ secrets.TELEGRAM_CHAT_ID }}
+          SMTP_HOST: ${{ secrets.SMTP_HOST }}
+          SMTP_PORT: ${{ secrets.SMTP_PORT }}
+          SMTP_USER: ${{ secrets.SMTP_USER }}
+          SMTP_PASSWORD: ${{ secrets.SMTP_PASSWORD }}
+          ALERT_EMAIL_FROM: ${{ secrets.ALERT_EMAIL_FROM }}
+          ALERT_EMAIL_TO: ${{ secrets.ALERT_EMAIL_TO }}
+          PUBLIC_APP_URL: ${{ secrets.PUBLIC_APP_URL }}
+        run: |
+          ALERT_FLAG=""
+          if [ "${{ github.event.inputs.send_alerts }}" = "true" ] || [ "${{ github.event_name }}" = "schedule" ]; then
+            ALERT_FLAG="--send-alerts"
+          fi
+          python -m wildfire.daily_job --days 0 1 2 3 $ALERT_FLAG
+
+      - name: Lưu kết quả dự báo & nhật ký chạy (kể cả khi có lỗi)
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: dalat-wildfire-daily-output
+          path: data/outputs/
+          retention-days: 30

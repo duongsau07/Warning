@@ -1,0 +1,127 @@
+{
+  "training_data_source": "REAL_GEE_FIRMS_LAMDONG",
+  "split_strategy": "Phân tách chặt theo thời gian trên dữ liệu THẬT (Train 2022–2024, Test 2025–2025)",
+  "train_years": [
+    2022,
+    2023,
+    2024
+  ],
+  "test_years": [
+    2025
+  ],
+  "sample_ratio_fire_to_nonfire": "1 : 3 (điểm cháy rừng thật / mẫu không cháy cùng mùa khô Lâm Đồng)",
+  "train_size": 960,
+  "test_size": 320,
+  "rf_metrics": {
+    "recall": 0.6875,
+    "precision": 0.4825,
+    "false_alarm_rate": 0.2458,
+    "auc": 0.7957,
+    "confusion_matrix": {
+      "tp": 55,
+      "fp": 59,
+      "tn": 181,
+      "fn": 25
+    }
+  },
+  "nesterov_metrics": {
+    "recall": 0.95,
+    "precision": 0.2879,
+    "false_alarm_rate": 0.7833,
+    "auc": 0.8008,
+    "confusion_matrix": {
+      "tp": 76,
+      "fp": 188,
+      "tn": 52,
+      "fn": 4
+    }
+  },
+  "regional_validation": [
+    {
+      "zone": "Lâm Đồng mở rộng",
+      "samples": 135,
+      "rf_recall": 0.4286,
+      "rf_auc": 0.5336,
+      "nesterov_recall": 0.9286,
+      "nesterov_auc": 0.6429
+    },
+    {
+      "zone": "Tây Nguyên (Đắk Lắk - Đắk Nông)",
+      "samples": 183,
+      "rf_recall": 0.7424,
+      "rf_auc": 0.8534,
+      "nesterov_recall": 0.9545,
+      "nesterov_auc": 0.8201
+    }
+  ],
+  "feature_importance": [
+    {
+      "feature": "wind_ms",
+      "label": "Tốc độ gió 13h (m/s)",
+      "importance": 0.1421
+    },
+    {
+      "feature": "T_13h_C",
+      "label": "Nhiệt độ 13h (°C)",
+      "importance": 0.1314
+    },
+    {
+      "feature": "NDVI",
+      "label": "Chỉ số thực vật (NDVI)",
+      "importance": 0.1023
+    },
+    {
+      "feature": "NDMI",
+      "label": "Độ ẩm tán lá (NDMI)",
+      "importance": 0.0921
+    },
+    {
+      "feature": "elevation",
+      "label": "Độ cao SRTM (m)",
+      "importance": 0.0905
+    },
+    {
+      "feature": "RH_13h_pct",
+      "label": "Độ ẩm tương đối 13h (%)",
+      "importance": 0.0758
+    },
+    {
+      "feature": "dist_human_m",
+      "label": "Khoảng cách tới nương rẫy/đường (m)",
+      "importance": 0.0648
+    },
+    {
+      "feature": "nesterov_P",
+      "label": "Chỉ số Nesterov (P)",
+      "importance": 0.0586
+    },
+    {
+      "feature": "Td_13h_C",
+      "label": "Điểm sương 13h (°C)",
+      "importance": 0.0565
+    },
+    {
+      "feature": "dry_days",
+      "label": "Số ngày liên tiếp không mưa",
+      "importance": 0.0541
+    },
+    {
+      "feature": "rain_mm",
+      "label": "Lượng mưa ngày (mm)",
+      "importance": 0.0519
+    },
+    {
+      "feature": "aspect",
+      "label": "Hướng sườn (°)",
+      "importance": 0.051
+    },
+    {
+      "feature": "slope",
+      "label": "Độ dốc địa hình (°)",
+      "importance": 0.029
+    }
+  ],
+  "recommendation": "Trên tập kiểm tra thực tế ([2025]), Random Forest đạt AUC=0.796 so với Nesterov AUC=0.801. Tiếp tục chạy song song với Nesterov và bổ sung dữ liệu cháy thực địa của Chi cục Kiểm lâm Lâm Đồng.",
+  "era5_optimism_note": "Kiểm định lịch sử dùng ERA5-Land; khi vận hành thực tế 1–3 ngày bằng GFS cần theo dõi sai số dự báo thời tiết.",
+  "wards_monitored": 16
+}
