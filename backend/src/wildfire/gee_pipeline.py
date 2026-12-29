@@ -250,12 +250,42 @@ class GEEWildfirePipeline:
                     kp = OUTPUT_DIR.parents[1] / kp
                 resolved_key_path = str(kp)
 
-            if sa_email and sa_key_json:
-                creds = ee.ServiceAccountCredentials(sa_email, key_data=sa_key_json)
-                ee.Initialize(credentials=creds, project=project_id or None)
-            elif sa_email and resolved_key_path and os.path.exists(resolved_key_path):
-                creds = ee.ServiceAccountCredentials(sa_email, key_file=resolved_key_path)
-                ee.Initialize(credentials=creds, project=project_id or None)
+            if sa_key_json:
+                from google.oauth2 import service_account  # type: ignore
+
+                raw_json = sa_key_json.strip()
+                # Xử lý trường hợp nền tảng Cloud bọc thêm dấu nháy kép hoặc escape \n hai lần
+                if (raw_json.startswith("'") and raw_json.endswith("'")) or (
+                    raw_json.startswith('"') and raw_json.endswith('"')
+                ):
+                    raw_json = raw_json[1:-1]
+                info = json.loads(raw_json, strict=False)
+                if isinstance(info, str):
+                    info = json.loads(info, strict=False)
+                if "private_key" in info and isinstance(info["private_key"], str):
+                    info["private_key"] = info["private_key"].replace("\\n", "\n")
+                creds = service_account.Credentials.from_service_account_info(
+                    info,
+                    scopes=[
+                        "https://www.googleapis.com/auth/earthengine",
+                        "https://www.googleapis.com/auth/cloud-platform",
+                    ],
+                )
+                ee.Initialize(credentials=creds, project=project_id or info.get("project_id") or None)
+            elif resolved_key_path and os.path.exists(resolved_key_path):
+                from google.oauth2 import service_account  # type: ignore
+
+                info = json.loads(Path(resolved_key_path).read_text(encoding="utf-8"))
+                if "private_key" in info and isinstance(info["private_key"], str):
+                    info["private_key"] = info["private_key"].replace("\\n", "\n")
+                creds = service_account.Credentials.from_service_account_info(
+                    info,
+                    scopes=[
+                        "https://www.googleapis.com/auth/earthengine",
+                        "https://www.googleapis.com/auth/cloud-platform",
+                    ],
+                )
+                ee.Initialize(credentials=creds, project=project_id or info.get("project_id") or None)
             else:
                 ee.Initialize(project=project_id or None)
 
