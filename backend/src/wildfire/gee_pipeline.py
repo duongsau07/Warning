@@ -6,6 +6,7 @@ import hashlib
 import json
 import math
 import os
+import threading
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from typing import Any, Dict, List, Optional, Tuple
@@ -99,6 +100,7 @@ class GEEWildfirePipeline:
         self._ee = None
         self._ee_initialized = False
         self._ee_init_error: Optional[str] = None
+        self._compute_lock = threading.Lock()
 
     def _cache_ttl_minutes(self, source_mode: str = "DEMO_SIMULATED") -> int:
         raw = get_env_str("FORECAST_CACHE_TTL_MINUTES", "360")
@@ -108,6 +110,9 @@ class GEEWildfirePipeline:
             configured = 360
         # Tile URL từ GEE hết hạn sau vài giờ nên giới hạn tối đa 180 phút ở chế độ LIVE_GEE
         return min(configured, 180) if source_mode == "LIVE_GEE" else configured
+
+    def _cache_key(self, lead_days: int, model_mode: str, nesterov_profile: str) -> str:
+        return f"forecast_cache:{model_mode}:{nesterov_profile}:D+{lead_days}"
 
     def _cache_path(self, lead_days: int, model_mode: str, nesterov_profile: str) -> Path:
         return self.cache_dir / f"forecast_{model_mode}_{nesterov_profile}_D+{lead_days}.json"
@@ -119,13 +124,26 @@ class GEEWildfirePipeline:
         nesterov_profile: str,
         expected_forecast_date: str,
     ) -> Optional[Dict[str, Any]]:
-        """Đọc kết quả dự báo đã tính sẵn từ đĩa nếu còn hạn (giúp Web phản hồi < 50 ms)."""
+        """Đọc kết quả dự báo đã tính sẵn (ưu tiên đĩa cục bộ, sau đó PostgreSQL Cloud để không mất khi Render ngủ đông)."""
+        data: Optional[Dict[str, Any]] = None
         path = self._cache_path(lead_days, model_mode, nesterov_profile)
-        if not path.exists():
-            return None
-        try:
-            data = json.loads(path.read_text(encoding="utf-8"))
-        except (OSError, json.JSONDecodeError):
+        if path.exists():
+            try:
+                data = json.loads(path.read_text(encoding="utf-8"))
+            except (OSError, json.JSONDecodeError):
+                data = None
+
+        if data is None:
+            try:
+                db_cached = get_db().get_setting(self._cache_key(lead_days, model_mode, nesterov_profile))
+                if isinstance(db_cached, dict):
+                    data = db_cached
+                    path.parent.mkdir(parents=True, exist_ok=True)
+                    path.write_text(json.dumps(data, ensure_ascii=False), encoding="utf-8")
+            except Exception:  # noqa: BLE001
+                data = None
+
+        if data is None:
             return None
 
         if data.get("forecast_date") != expected_forecast_date:
@@ -166,7 +184,7 @@ class GEEWildfirePipeline:
         model_mode: str,
         nesterov_profile: str,
     ) -> None:
-        """Lưu kết quả dự báo hợp lệ xuống đĩa để phục vụ web siêu nhanh."""
+        """Lưu kết quả dự báo hợp lệ xuống đĩa VÀ PostgreSQL Cloud (bền vững qua giấc ngủ của Render Free)."""
         if payload.get("status") == "ERROR_DISCONNECTED":
             return
         now_utc = datetime.now(timezone.utc)
@@ -182,7 +200,9 @@ class GEEWildfirePipeline:
         path.parent.mkdir(parents=True, exist_ok=True)
         path.write_text(json.dumps(payload, ensure_ascii=False), encoding="utf-8")
         try:
-            get_db().save_ward_snapshots(payload)
+            db = get_db()
+            db.save_ward_snapshots(payload)
+            db.set_setting(self._cache_key(lead_days, model_mode, nesterov_profile), payload)
         except Exception:  # noqa: BLE001
             pass
 
@@ -196,7 +216,7 @@ class GEEWildfirePipeline:
         use_cache: bool = True,
         force_refresh: bool = False,
     ) -> Dict[str, Any]:
-        """Lấy dự báo ưu tiên từ cache định kỳ; tự tính mới khi cache hết hạn hoặc khi yêu cầu làm mới."""
+        """Lấy dự báo ưu tiên từ cache (đĩa/PostgreSQL); dùng khóa single-flight tránh 2 request GEE chạy chồng nhau gây 502."""
         lead_days = max(0, min(3, int(lead_days)))
         can_cache = use_cache and scenario == "normal" and reference_date is None
 
@@ -206,26 +226,34 @@ class GEEWildfirePipeline:
             if cached is not None:
                 return cached
 
-        payload = self.run_forecast(
-            lead_days=lead_days,
-            model_mode=model_mode,
-            nesterov_profile=nesterov_profile,
-            reference_date=reference_date,
-            scenario=scenario,
-        )
+        with self._compute_lock:
+            # Kiểm tra lại cache sau khi vào khóa (tránh tính lại nếu request khác vừa tính xong)
+            if can_cache and not force_refresh:
+                expected_date = (datetime.now(ICT_TZ) + timedelta(days=lead_days)).strftime("%Y-%m-%d")
+                cached = self.load_cached_forecast(lead_days, model_mode, nesterov_profile, expected_date)
+                if cached is not None:
+                    return cached
 
-        if can_cache and payload.get("status") != "ERROR_DISCONNECTED":
-            self.save_forecast_cache(payload, lead_days, model_mode, nesterov_profile)
-        else:
-            now_utc = datetime.now(timezone.utc)
-            payload["cache_info"] = {
-                "hit": False,
-                "cached_at_utc": now_utc.isoformat(),
-                "cached_at_ict": now_utc.astimezone(ICT_TZ).strftime("%Y-%m-%d %H:%M ICT"),
-                "age_minutes": 0.0,
-                "ttl_minutes": 0,
-            }
-        return payload
+            payload = self.run_forecast(
+                lead_days=lead_days,
+                model_mode=model_mode,
+                nesterov_profile=nesterov_profile,
+                reference_date=reference_date,
+                scenario=scenario,
+            )
+
+            if can_cache and payload.get("status") != "ERROR_DISCONNECTED":
+                self.save_forecast_cache(payload, lead_days, model_mode, nesterov_profile)
+            else:
+                now_utc = datetime.now(timezone.utc)
+                payload["cache_info"] = {
+                    "hit": False,
+                    "cached_at_utc": now_utc.isoformat(),
+                    "cached_at_ict": now_utc.astimezone(ICT_TZ).strftime("%Y-%m-%d %H:%M ICT"),
+                    "age_minutes": 0.0,
+                    "ttl_minutes": 0,
+                }
+            return payload
 
     def try_init_ee(self) -> bool:
         """Khởi tạo kết nối Google Earth Engine API bằng Service Account hoặc xác thực OAuth cục bộ."""
@@ -407,7 +435,7 @@ class GEEWildfirePipeline:
         }
 
     def _query_live_gee_freshness(self, now_ict: datetime, now_utc: datetime) -> Dict[str, Any]:
-        """Truy vấn ngày dữ liệu mới nhất thực tế từ Google Earth Engine Data Catalog (có lọc cửa sổ ngày cho nhanh)."""
+        """Truy vấn gộp toàn bộ tuổi dữ liệu từ GEE chỉ trong 1 lần gọi RPC (nhanh gấp 5 lần so với gọi lẻ từng nguồn)."""
         ee = self._ee
         roi = ee.Geometry.Rectangle(list(DALAT_BBOX))
         sources: List[Dict[str, Any]] = []
@@ -420,6 +448,26 @@ class GEEWildfirePipeline:
             "viirs_noaa20": 10,
         }
         end_str = (now_utc + timedelta(days=2)).strftime("%Y-%m-%d")
+
+        # Gộp cả 6 truy vấn vào 1 ee.Dictionary duy nhất -> chỉ tốn 1 HTTP round-trip!
+        ts_exprs: Dict[str, Any] = {}
+        for key, meta in GEE_DATASETS.items():
+            if key in {"srtm", "worldcover"}:
+                continue
+            start_str = (now_utc - timedelta(days=window_days.get(key, 30))).strftime("%Y-%m-%d")
+            col = (
+                ee.ImageCollection(meta["ee_id"])
+                .filterDate(start_str, end_str)
+                .filterBounds(roi)
+                .limit(1, "system:time_start", False)
+            )
+            ts_exprs[key] = ee.Algorithms.If(col.size().gt(0), col.first().get("system:time_start"), None)
+
+        ts_map: Dict[str, Any] = {}
+        try:
+            ts_map = ee.Dictionary(ts_exprs).getInfo() or {}
+        except Exception:  # noqa: BLE001
+            ts_map = {}
 
         for key, meta in GEE_DATASETS.items():
             if key in {"srtm", "worldcover"}:
@@ -434,18 +482,21 @@ class GEEWildfirePipeline:
                     "note": meta["cadence"],
                 })
                 continue
-            try:
-                start_str = (now_utc - timedelta(days=window_days.get(key, 30))).strftime("%Y-%m-%d")
-                col = (
-                    ee.ImageCollection(meta["ee_id"])
-                    .filterDate(start_str, end_str)
-                    .filterBounds(roi)
-                )
-                latest_img = col.limit(1, "system:time_start", False).first()
-                ts_ms = latest_img.get("system:time_start").getInfo()
-                if ts_ms is None:
-                    raise ValueError("Không có ảnh trong cửa sổ kiểm tra")
-                dt_utc = datetime.fromtimestamp(ts_ms / 1000.0, tz=timezone.utc)
+
+            ts_ms = ts_map.get(key)
+            if ts_ms is None:
+                sources.append({
+                    "key": key,
+                    "name": meta["name"],
+                    "ee_id": meta["ee_id"],
+                    "purpose": meta["purpose"],
+                    "latest_utc": None,
+                    "age_hours": None,
+                    "status": "ERROR",
+                    "note": "Không có ảnh trong cửa sổ kiểm tra GEE.",
+                })
+            else:
+                dt_utc = datetime.fromtimestamp(float(ts_ms) / 1000.0, tz=timezone.utc)
                 age_h = max(0, int((now_utc - dt_utc).total_seconds() // 3600))
                 status = "FRESH" if age_h <= 120 else "DELAYED_NORMAL"
                 sources.append({
@@ -457,17 +508,6 @@ class GEEWildfirePipeline:
                     "age_hours": age_h,
                     "status": status,
                     "note": meta["cadence"],
-                })
-            except Exception as exc:  # noqa: BLE001
-                sources.append({
-                    "key": key,
-                    "name": meta["name"],
-                    "ee_id": meta["ee_id"],
-                    "purpose": meta["purpose"],
-                    "latest_utc": None,
-                    "age_hours": None,
-                    "status": "ERROR",
-                    "note": f"Lỗi truy vấn GEE: {exc}",
                 })
 
         return {

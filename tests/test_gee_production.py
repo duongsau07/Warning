@@ -27,7 +27,11 @@ def test_admin_status_and_threshold_endpoints(monkeypatch):
     assert bad.status_code == 400
 
 
-def test_forecast_disk_cache_hit_and_force_refresh(tmp_path: Path):
+def test_forecast_disk_cache_hit_and_force_refresh(monkeypatch, tmp_path: Path):
+    from wildfire import database as db_mod
+    from wildfire.database import WildfireDatabase
+
+    monkeypatch.setattr(db_mod, "_db_singleton", WildfireDatabase(f"sqlite:///{(tmp_path / 'cache_test.db').as_posix()}"))
     pipe = GEEWildfirePipeline(mode="demo", cache_dir=tmp_path)
 
     # Lần đầu: miss cache và ghi xuống đĩa

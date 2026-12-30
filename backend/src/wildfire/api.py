@@ -313,7 +313,7 @@ def preview_alerts(
     profile: str = Query("standard", pattern="^(standard|vietnam)$"),
     scenario: str = Query("normal", pattern="^(normal|heavy_cloud|missing_weather|gee_disconnected)$"),
 ) -> Dict[str, Any]:
-    payload = pipeline.run_forecast(
+    payload = pipeline.get_forecast_with_cache(
         lead_days=lead_days, model_mode=model, nesterov_profile=profile, scenario=scenario
     )
     regions = extract_alert_regions(payload, min_level=4)
@@ -330,7 +330,7 @@ def preview_alerts(
 
 @app.post("/api/alerts/send")
 def trigger_alert(req: AlertRequest) -> Dict[str, Any]:
-    payload = pipeline.run_forecast(
+    payload = pipeline.get_forecast_with_cache(
         lead_days=req.lead_days,
         model_mode=req.model_mode,
         nesterov_profile=req.nesterov_profile,
